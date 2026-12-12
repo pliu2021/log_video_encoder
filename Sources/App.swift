@@ -18,6 +18,29 @@ struct LogVideoEncoderApp: App {
         }
         .defaultSize(width: 1180, height: 740)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("关于 Log 视频转码", action: showAbout)
+            }
+        }
+    }
+
+    private func showAbout() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .paragraphStyle: paragraph
+        ]
+        let credits = NSMutableAttributedString(string: "作者 Pengfei\nMIT 许可证\n", attributes: attributes)
+        var linkAttributes = attributes
+        linkAttributes[.link] = "https://github.com/pliu2021/log_video_encoder"
+        credits.append(NSAttributedString(string: "GitHub", attributes: linkAttributes))
+
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Log 视频转码",
+            .credits: credits
+        ])
     }
 }
 

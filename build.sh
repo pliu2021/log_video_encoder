@@ -17,6 +17,7 @@ swiftc -O -swift-version 5 -target x86_64-apple-macosx15.0 \
 
 cp "$plist" "$contents/Info.plist"
 cp "$project/SONY_SCinetone_Emulation.cube" "$contents/Resources/"
+cp "$project/LICENSE" "$contents/Resources/LICENSE.txt"
 codesign --force --sign - "$scratch/$name.app"
 ditto "$scratch/$name.app" "$app"
 codesign --verify --strict "$app"
