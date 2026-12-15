@@ -18,10 +18,10 @@ struct OutputFileName: Sendable {
         let forbidden = CharacterSet(charactersIn: "/:").union(.controlCharacters)
         guard !base.isEmpty, base != ".", base != "..",
               base.rangeOfCharacter(from: forbidden) == nil else {
-            throw ToolError("请输入有效的文件名。文件名不能包含路径或控制字符。")
+            throw ToolError("error.filename")
         }
         guard base.utf8.count + Self.fileExtension.utf8.count <= Int(NAME_MAX) else {
-            throw ToolError("输出文件名过长，请缩短后再导出。")
+            throw ToolError("error.longName")
         }
         stem = base
     }
@@ -54,10 +54,10 @@ struct OutputFolder: Sendable {
         var isDirectory = ObjCBool(false)
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
-            throw ToolError("找不到输出目录，请重新选择。")
+            throw ToolError("error.folder")
         }
         guard FileManager.default.isWritableFile(atPath: url.path) else {
-            throw ToolError("输出目录不可写，请选择其他目录。")
+            throw ToolError("error.write")
         }
         self.url = url
         caseSensitive = (try? url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
@@ -83,7 +83,7 @@ struct OutputFolder: Sendable {
                 return PlannedOutput(name: name, number: number)
             }
         }
-        throw ToolError("找不到可用的输出文件名，请修改文件名。")
+        throw ToolError("error.noName")
     }
 
     func publish(_ partial: URL, as plan: PlannedOutput, excluding reserved: Set<String>) throws -> URL {
@@ -96,6 +96,6 @@ struct OutputFolder: Sendable {
             if renamex_np(partial.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
             if errno != EEXIST { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
-        throw ToolError("找不到可用的输出文件名，请修改文件名。")
+        throw ToolError("error.noName")
     }
 }

@@ -155,7 +155,7 @@ struct CubeLUT: Sendable {
         var values: [SIMD3<Float>] = []
 
         func invalid() -> ToolError {
-            ToolError("“\(url.lastPathComponent)”需要使用有效的 3D .cube LUT（2–128 格点）。")
+            ToolError("error.invalidLUT", url.lastPathComponent)
         }
 
         for line in file.split(whereSeparator: \.isNewline) {
@@ -171,7 +171,7 @@ struct CubeLUT: Sendable {
                 size = count
                 values.reserveCapacity(size * size * size)
             case "LUT_1D_SIZE", "LUT_1D_INPUT_RANGE":
-                throw ToolError("“\(name)”包含 1D shaper。请选择仅包含 3D 表的 .cube LUT。")
+                throw ToolError("error.shaper", name)
             case "LUT_3D_INPUT_RANGE":
                 guard fields.count == 3, let min = Float(fields[1]), let max = Float(fields[2]),
                       min.isFinite, max.isFinite else { throw invalid() }

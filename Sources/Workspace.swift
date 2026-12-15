@@ -15,7 +15,7 @@ enum OutputLook: String, CaseIterable, Identifiable {
 
 enum JobStatus {
     case inspecting, ready, encoding, cancelled
-    case invalid(String), failed(String), completed(EncodedVideo)
+    case invalid(ToolError), failed(ToolError), completed(EncodedVideo)
 
     var pending: Bool {
         switch self {
@@ -29,15 +29,15 @@ enum JobStatus {
         return pending
     }
 
-    var name: String {
+    var statusKey: String {
         switch self {
-        case .inspecting: "读取中"
-        case .ready: "待导出"
-        case .encoding: "编码中"
-        case .cancelled: "已取消"
-        case .invalid: "读取失败"
-        case .failed: "导出失败"
-        case .completed: "已导出"
+        case .inspecting: "job.inspecting"
+        case .ready: "job.ready"
+        case .encoding: "job.encoding"
+        case .cancelled: "job.cancelled"
+        case .invalid: "job.invalid"
+        case .failed: "job.failed"
+        case .completed: "job.completed"
         }
     }
 }
@@ -111,7 +111,7 @@ private final class FrameCache {
         let data = try await tools.renderSample(frame, scratch: scratch)
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { throw ToolError("无法显示该样帧。") }
+        else { throw ToolError("error.display") }
         if let rec709 = CGColorSpace(name: CGColorSpace.itur_709) {
             return image.copy(colorSpace: rec709) ?? image
         }
@@ -131,22 +131,22 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var look: OutputLook = .scinetone
     @Published private(set) var outputDirectory: URL?
     @Published private(set) var plannedOutputs: [UUID: PlannedOutput] = [:]
-    @Published private(set) var outputNameErrors: [UUID: String] = [:]
-    @Published private(set) var outputDirectoryError: String?
+    @Published private(set) var outputNameErrors: [UUID: ToolError] = [:]
+    @Published private(set) var outputDirectoryError: ToolError?
     @Published var settings = EncodingSettings()
     @Published private(set) var sampleTime = 0.0
     @Published private(set) var comparison = false
     @Published private(set) var preview: CGImage?
     @Published private(set) var previewLoading = false
-    @Published private(set) var previewError: String?
+    @Published private(set) var previewError: ToolError?
     @Published private(set) var isImporting = false
     @Published private(set) var isLoadingLUT = false
     @Published private(set) var isEncoding = false
     @Published private(set) var isStopping = false
     @Published private(set) var activeProgress: EncodeProgress?
     @Published private(set) var activeID: UUID?
-    @Published private(set) var toolError: String?
-    @Published var notice: String?
+    @Published private(set) var toolError: ToolError?
+    @Published var notice: ToolError?
 
     @Published private var tools: MediaTools?
     @Published private var luts: [OutputLook: LUTSelection] = [:]
@@ -184,17 +184,17 @@ final class WorkspaceModel: ObservableObject {
             try await tools.checkEncoder()
             self.tools = tools
         } catch {
-            toolError = error.localizedDescription
+            toolError = ToolError(error)
         }
         do {
             guard let url = Bundle.main.url(forResource: "SONY_SCinetone_Emulation", withExtension: "cube")
-            else { throw ToolError("找不到随应用提供的 S-Cinetone LUT。") }
+            else { throw ToolError("error.defaultLUT") }
             let selection = LUTSelection(lut: try await readLUT(url))
             defaultLUT = selection
             if luts[.scinetone] == nil { luts[.scinetone] = selection }
             refreshPreview()
         } catch {
-            notice = error.localizedDescription
+            notice = ToolError(error)
         }
     }
 
@@ -226,7 +226,7 @@ final class WorkspaceModel: ObservableObject {
                     }
                 } catch {
                     if let index = jobs.firstIndex(where: { $0.id == job.id }) {
-                        jobs[index].status = .invalid(error.localizedDescription)
+                        jobs[index].status = .invalid(ToolError(error))
                     }
                 }
             }
@@ -320,7 +320,7 @@ final class WorkspaceModel: ObservableObject {
                 luts[target] = LUTSelection(lut: try await readLUT(url))
                 if look == target { refreshPreview(clear: true) }
             } catch {
-                notice = error.localizedDescription
+                notice = ToolError(error)
             }
         }
     }
@@ -405,11 +405,11 @@ final class WorkspaceModel: ObservableObject {
                         jobs[index].status = .cancelled
                         break
                     } catch {
-                        jobs[index].status = .failed(error.localizedDescription)
+                        jobs[index].status = .failed(ToolError(error))
                     }
                 }
             } catch {
-                notice = error.localizedDescription
+                notice = ToolError(error)
             }
         }
     }
@@ -447,13 +447,13 @@ final class WorkspaceModel: ObservableObject {
     private func refreshOutputNames() {
         guard !isEncoding else { return }
         var requests: [(id: UUID, name: OutputFileName)] = []
-        var errors: [UUID: String] = [:]
+        var errors: [UUID: ToolError] = [:]
         for job in jobs where job.status.needsOutputName {
             do {
                 let name = try OutputFileName(custom: job.customOutputName, defaultStem: job.defaultOutputStem(for: look))
                 requests.append((job.id, name))
             } catch {
-                errors[job.id] = error.localizedDescription
+                errors[job.id] = ToolError(error)
             }
         }
         outputNameErrors = errors
@@ -489,7 +489,7 @@ final class WorkspaceModel: ObservableObject {
         } catch {
             outputFolder = nil
             plannedOutputs = [:]
-            outputDirectoryError = error.localizedDescription
+            outputDirectoryError = ToolError(error)
         }
     }
 
@@ -530,7 +530,7 @@ final class WorkspaceModel: ObservableObject {
             if cache == nil { cache = try FrameCache() }
         } catch {
             previewLoading = false
-            previewError = error.localizedDescription
+            previewError = ToolError(error)
             return
         }
         guard let cache else { return }
@@ -550,7 +550,7 @@ final class WorkspaceModel: ObservableObject {
             } catch {
                 if !Task.isCancelled {
                     self?.previewLoading = false
-                    self?.previewError = error.localizedDescription
+                    self?.previewError = ToolError(error)
                 }
                 return
             }

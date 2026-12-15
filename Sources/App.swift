@@ -7,9 +7,14 @@ struct LogVideoEncoderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = WorkspaceModel()
 
+    @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system
+
     var body: some Scene {
-        Window("Log 视频转码", id: "main") {
-            WorkspaceView(model: model)
+        let ui = InterfaceText(language)
+        Window(ui("app.name"), id: "main") {
+            WorkspaceView(model: model, language: $language, ui: ui)
+                .navigationTitle(ui("app.name"))
+                .environment(\.locale, ui.locale)
                 .frame(minWidth: 970, minHeight: 610)
                 .task {
                     delegate.model = model
@@ -20,25 +25,25 @@ struct LogVideoEncoderApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("关于 Log 视频转码", action: showAbout)
+                Button(ui("app.about")) { showAbout(ui) }
             }
         }
     }
 
-    private func showAbout() {
+    private func showAbout(_ ui: InterfaceText) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .paragraphStyle: paragraph
         ]
-        let credits = NSMutableAttributedString(string: "作者 Pengfei\nMIT 许可证\n", attributes: attributes)
+        let credits = NSMutableAttributedString(string: ui("app.credits"), attributes: attributes)
         var linkAttributes = attributes
         linkAttributes[.link] = "https://github.com/pliu2021/log_video_encoder"
         credits.append(NSAttributedString(string: "GitHub", attributes: linkAttributes))
 
         NSApplication.shared.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Log 视频转码",
+            .applicationName: ui("app.name"),
             .credits: credits
         ])
     }
@@ -51,11 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if model.isEncoding {
+            let ui = InterfaceText(.saved)
             let alert = NSAlert()
-            alert.messageText = "停止当前导出并退出？"
-            alert.informativeText = "已经导出完成的视频会保存在输出目录中。"
-            alert.addButton(withTitle: "继续导出")
-            alert.addButton(withTitle: "停止并退出")
+            alert.messageText = ui("quit.title")
+            alert.informativeText = ui("quit.message")
+            alert.addButton(withTitle: ui("quit.continue"))
+            alert.addButton(withTitle: ui("quit.stop"))
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
         Task {
@@ -70,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
+    @Binding var language: AppLanguage
+    let ui: InterfaceText
     @State private var showToneAndSaturation = true
 
     var body: some View {
@@ -80,29 +88,41 @@ private struct WorkspaceView: View {
                 previewPane
                     .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
                 inspector
-                    .frame(minWidth: 265, idealWidth: 282, maxWidth: 330)
+                    .frame(minWidth: 288, idealWidth: 304, maxWidth: 380)
             }
             Divider()
             statusBar
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                Button(action: chooseVideos) { Label("添加视频", systemImage: "plus") }
+                Button(action: chooseVideos) { Label(ui("action.videos"), systemImage: "plus") }
                     .disabled(!model.readyToImport)
                     .keyboardShortcut("o")
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: chooseOutput) { Label("输出目录", systemImage: "folder") }
+                Menu {
+                    Picker(ui("language.title"), selection: $language) {
+                        ForEach(AppLanguage.allCases, id: \.self) { choice in
+                            Text(choice.title(in: ui)).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(ui("language.title"), systemImage: "globe")
+                        .labelStyle(.iconOnly)
+                }
+                .help(ui("language.title"))
+                Button(action: chooseOutput) { Label(ui("action.folder"), systemImage: "folder") }
                     .disabled(model.isEncoding)
-                    .help(model.outputDirectory?.path ?? "选择输出目录")
+                    .help(model.outputDirectory?.path ?? ui("action.chooseFolder"))
                 if model.isEncoding {
                     Button(action: model.stopEncoding) {
-                        Label(model.isStopping ? "正在停止" : "停止队列", systemImage: "stop.circle")
+                        Label(model.isStopping ? ui("action.stopping") : ui("action.stop"), systemImage: "stop.circle")
                     }
                     .disabled(model.isStopping)
                 } else {
                     Button(action: model.startEncoding) {
-                        Label("开始导出", systemImage: "play.fill")
+                        Label(ui("action.export"), systemImage: "play.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.canEncode)
@@ -110,20 +130,20 @@ private struct WorkspaceView: View {
                 }
             }
         }
-        .alert("Log 视频转码", isPresented: Binding(
+        .alert(ui("app.name"), isPresented: Binding(
             get: { model.notice != nil },
             set: { if !$0 { model.notice = nil } }
         )) {
-            Button("好") { model.notice = nil }
+            Button(ui("app.ok")) { model.notice = nil }
         } message: {
-            Text(model.notice ?? "")
+            Text(model.notice?.message(in: ui) ?? "")
         }
     }
 
     private var queue: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("转码队列").font(.headline)
+                Text(ui("queue.title")).font(.headline)
                 Spacer()
                 Text(model.jobs.count, format: .number)
                     .foregroundStyle(.secondary).monospacedDigit()
@@ -136,11 +156,11 @@ private struct WorkspaceView: View {
                     queueRow(job)
                         .tag(job.id)
                         .contextMenu {
-                            Button("在 Finder 中显示源文件") {
+                            Button(ui("queue.source")) {
                                 NSWorkspace.shared.activateFileViewerSelecting([job.url])
                             }
                             if case .completed(let video) = job.status {
-                                Button("在 Finder 中显示输出文件") {
+                                Button(ui("queue.result")) {
                                     NSWorkspace.shared.activateFileViewerSelecting([video.url])
                                 }
                             }
@@ -153,10 +173,10 @@ private struct WorkspaceView: View {
             Divider()
             HStack {
                 Button(action: chooseVideos) { Image(systemName: "plus") }
-                    .accessibilityLabel("添加视频")
+                    .accessibilityLabel(ui("action.videos"))
                     .disabled(!model.readyToImport)
                 Button(action: model.removeSelected) { Image(systemName: "minus") }
-                    .accessibilityLabel("移出队列")
+                    .accessibilityLabel(ui("queue.remove"))
                     .disabled(model.selectedID == nil || model.isEncoding || model.isImporting)
                 Spacer()
             }
@@ -190,7 +210,7 @@ private struct WorkspaceView: View {
                 default:
                     EmptyView()
                 }
-                Text(job.status.name)
+                Text(ui(job.status.statusKey))
                 if let info = job.info {
                     Text("·")
                     Text(timestamp(info.duration))
@@ -201,7 +221,7 @@ private struct WorkspaceView: View {
                 outputNameLabel(video.url.lastPathComponent)
                 outputStatistics(video)
             } else if model.outputNameErrors[job.id] != nil {
-                Text("请修改输出文件名").font(.caption).foregroundStyle(.orange)
+                Text(ui("queue.fixName")).font(.caption).foregroundStyle(.orange)
             } else if let plan = model.plannedOutputs[job.id] {
                 outputNameLabel(plan.filename, renamed: plan.number > 1)
             }
@@ -215,26 +235,26 @@ private struct WorkspaceView: View {
             .font(.caption)
             .foregroundStyle(renamed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             .lineLimit(1).truncationMode(.middle)
-            .help(renamed ? "发现重名，将导出为 \(filename)" : "导出为 \(filename)")
+            .help(renamed ? ui("queue.renamed", filename) : ui("queue.saveAs", filename))
     }
 
     private func outputStatistics(_ video: EncodedVideo) -> some View {
-        let size = video.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
-        let ratio = video.sizeRatio.map { $0.formatted(.percent.precision(.fractionLength(0...2))) } ?? "—"
+        let size = video.bytes.map { $0.formatted(.byteCount(style: .file).locale(ui.locale)) } ?? "—"
+        let ratio = video.sizeRatio.map { $0.formatted(.percent.locale(ui.locale).precision(.fractionLength(0...2))) } ?? "—"
         let bitrate = video.averageBitrate.map { rate in
             let megabits = rate >= 1_000_000
             let value = rate / (megabits ? 1_000_000 : 1000)
-            return value.formatted(.number.precision(.fractionLength(0...2))) + (megabits ? " Mbps" : " kbps")
+            return value.formatted(.number.locale(ui.locale).precision(.fractionLength(0...2))) + (megabits ? " Mbps" : " kbps")
         } ?? "—"
 
         return VStack(alignment: .leading, spacing: 3) {
-            Text("成片 \(size) · 占原片 \(ratio)")
-            Text("平均码率 \(bitrate)")
+            Text(ui("queue.size", size, ratio))
+            Text(ui("queue.bitrate", bitrate))
         }
         .font(.caption)
         .monospacedDigit()
         .foregroundStyle(.secondary)
-        .help("占原片按文件大小计算。平均码率包含音频与封装开销。")
+        .help(ui("queue.statsHelp"))
     }
 
     private var previewPane: some View {
@@ -245,7 +265,7 @@ private struct WorkspaceView: View {
                 if let image = model.preview {
                     Image(decorative: image, scale: 1)
                         .resizable().scaledToFit()
-                        .accessibilityLabel("当前样帧")
+                        .accessibilityLabel(ui("preview.current"))
                 } else if !model.previewLoading {
                     previewPlaceholder
                 }
@@ -253,7 +273,7 @@ private struct WorkspaceView: View {
                     ProgressView().controlSize(.small)
                         .padding(11)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-                        .accessibilityLabel("正在生成样帧")
+                        .accessibilityLabel(ui("preview.rendering"))
                 }
             }
             .clipped()
@@ -271,21 +291,21 @@ private struct WorkspaceView: View {
     private var previewHeading: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.selected?.url.lastPathComponent ?? "样帧预览")
+                Text(model.selected?.url.lastPathComponent ?? ui("preview.title"))
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 if let info = model.selected?.info {
-                    let rate = info.fps > 0 ? " · \(info.fps.formatted(.number.precision(.fractionLength(0...3)))) fps" : ""
+                    let rate = info.fps > 0 ? " · \(info.fps.formatted(.number.locale(ui.locale).precision(.fractionLength(0...3)))) fps" : ""
                     Text("\(info.width) × \(info.height)\(rate)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
             if model.selected?.info != nil {
-                Picker("预览方式", selection: Binding(
+                Picker(ui("preview.mode"), selection: Binding(
                     get: { model.comparison }, set: { model.setComparison($0) }
                 )) {
-                    Text("仅 LUT").tag(true)
-                    Text("应用调色").tag(false)
+                    Text(ui("preview.lut")).tag(true)
+                    Text(ui("preview.grade")).tag(false)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -303,16 +323,16 @@ private struct WorkspaceView: View {
                 .font(.system(size: 29, weight: .light))
                 .foregroundStyle(.white.opacity(0.7))
             if let error = model.previewError {
-                Text(error).font(.callout).lineLimit(6)
+                Text(error.message(in: ui)).font(.callout).lineLimit(6)
             } else if model.selected == nil {
-                Text("添加 Log 视频").font(.headline)
-                Button("选择视频…", action: chooseVideos).disabled(!model.readyToImport)
+                Text(ui("preview.add")).font(.headline)
+                Button(ui("preview.choose"), action: chooseVideos).disabled(!model.readyToImport)
                     .padding(.top, 4)
             } else if model.selected?.info == nil {
-                Text(model.selected?.status.name ?? "")
+                Text(model.selected.map { ui($0.status.statusKey) } ?? "")
             } else if model.lutName == nil {
-                Text("选择 \(model.look.rawValue) 的 3D LUT")
-                Button("选择 LUT…", action: chooseLUT).disabled(model.isLoadingLUT || model.isEncoding)
+                Text(ui("preview.needLUT", model.look.rawValue))
+                Button(ui("lut.choose"), action: chooseLUT).disabled(model.isLoadingLUT || model.isEncoding)
             }
         }
         .foregroundStyle(.white)
@@ -325,7 +345,7 @@ private struct WorkspaceView: View {
         if let info = model.selected?.info {
             VStack(spacing: 9) {
                 HStack(spacing: 7) {
-                    Text("样帧").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(ui("preview.samples")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     ForEach(info.samples, id: \.self) { time in
                         Button {
                             model.setSampleTime(time)
@@ -339,14 +359,14 @@ private struct WorkspaceView: View {
                                 Capsule().fill(Color.accentColor).frame(width: 13, height: 2)
                             }
                         }
-                        .help("预览 \(timestamp(time)) 的画面")
+                        .help(ui("preview.time", timestamp(time)))
                     }
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 10) {
                     Slider(value: Binding(get: { model.sampleTime }, set: { model.setSampleTime($0) }),
                            in: 0...max(info.latestSample, 0.001)) {
-                        Text("自选时间点")
+                        Text(ui("preview.custom"))
                     }
                     .labelsHidden()
                     .disabled(info.latestSample < 0.001)
@@ -355,7 +375,7 @@ private struct WorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
                 if model.preview != nil, let error = model.previewError {
-                    Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                    Text(error.message(in: ui)).font(.caption).foregroundStyle(.orange).lineLimit(2)
                 }
             }
             .disabled(model.isEncoding)
@@ -365,36 +385,36 @@ private struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                section("目标与 LUT") {
-                    Picker("输出效果", selection: Binding(get: { model.look }, set: { model.setLook($0) })) {
+                section(ui("lut.section")) {
+                    Picker(ui("lut.look"), selection: Binding(get: { model.look }, set: { model.setLook($0) })) {
                         ForEach(OutputLook.allCases) { look in Text(look.rawValue).tag(look) }
                     }
                     .labelsHidden().pickerStyle(.segmented)
                     HStack(spacing: 6) {
                         Image(systemName: "square.stack.3d.up")
-                        Text(model.lutName ?? "未选择 LUT")
+                        Text(model.lutName ?? ui("lut.none"))
                             .lineLimit(1).truncationMode(.middle)
-                            .help(model.lutName ?? "请选择匹配素材的 3D .cube LUT")
+                            .help(model.lutName ?? ui("lut.help"))
                         Spacer(minLength: 0)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    HStack {
-                        Button(model.isLoadingLUT ? "读取中…" : "选择 LUT…", action: chooseLUT)
+                    adaptiveButtons {
+                        Button(model.isLoadingLUT ? ui("lut.loading") : ui("lut.choose"), action: chooseLUT)
                             .disabled(model.isLoadingLUT)
                         if model.hasCustomDefault {
-                            Button("恢复默认", action: model.restoreDefaultLUT)
+                            Button(ui("lut.restore"), action: model.restoreDefaultLUT)
                         }
                     }
                 }
                 Divider()
                 if let job = model.selected, job.info != nil {
-                    section("输出文件名") { outputNameControls(job) }
+                    section(ui("output.name")) { outputNameControls(job) }
                     Divider()
                 }
-                section("LUT 前调色") { gradeControls }
+                section(ui("grade.section")) { gradeControls }
                 Divider()
-                section("编码设置") { encodingControls }
+                section(ui("encode.section")) { encodingControls }
             }
             .disabled(model.isEncoding)
             .padding(.bottom, 5)
@@ -404,19 +424,19 @@ private struct WorkspaceView: View {
 
     private func outputNameControls(_ job: VideoJob) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("输出文件名", text: Binding(
+            TextField(ui("output.name"), text: Binding(
                 get: { model.selected?.customOutputName ?? "" },
                 set: { model.setCustomOutputName($0, for: job.id) }
             ), prompt: Text(job.defaultOutputStem(for: model.look) + OutputFileName.fileExtension))
             .textFieldStyle(.roundedBorder)
-            .help("留空使用默认文件名。输入时可以省略 .mp4。")
+            .help(ui("output.help"))
             .id(job.id)
             if let error = model.outputNameErrors[job.id] {
                 problem(error)
             } else if let plan = model.plannedOutputs[job.id], plan.number > 1 {
-                Label("发现重名", systemImage: "exclamationmark.circle")
+                Label(ui("output.conflict"), systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.orange)
-                Text("将导出为 \(plan.filename)")
+                Text(ui("output.planned", plan.filename))
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(2).truncationMode(.middle)
                     .help(plan.filename)
@@ -427,57 +447,57 @@ private struct WorkspaceView: View {
     @ViewBuilder
     private var gradeControls: some View {
         if let job = model.selected, job.info != nil {
-            gradeSlider("曝光", key: \.exposure, range: -3...3, step: 0.05,
-                        display: evLabel(job.grade.exposure))
-            gradeSlider("色温", key: \.temperature, range: 2500...12000, step: 50,
+            gradeSlider(ui("grade.exposure"), key: \.exposure, range: -3...3, step: 0.05,
+                        display: evLabel(job.grade.exposure, locale: ui.locale))
+            gradeSlider(ui("grade.temperature"), key: \.temperature, range: 2500...12000, step: 50,
                         display: "\(Int(job.grade.temperature)) K")
-            gradeSlider("色调", key: \.tint, range: -50...50, step: 1,
+            gradeSlider(ui("grade.tint"), key: \.tint, range: -50...50, step: 1,
                         display: Int(job.grade.tint).formatted(.number.sign(strategy: .always(includingZero: false))))
-                .help("负值偏绿，正值偏洋红")
-            DisclosureGroup("阴影、高光与饱和度", isExpanded: $showToneAndSaturation) {
+                .help(ui("grade.tintHelp"))
+            DisclosureGroup(ui("grade.tone"), isExpanded: $showToneAndSaturation) {
                 VStack(spacing: 8) {
-                    gradeSlider("阴影", key: \.shadows, range: -2...2, step: 0.05,
-                                display: evLabel(job.grade.shadows))
-                    gradeSlider("高光", key: \.highlights, range: -2...2, step: 0.05,
-                                display: evLabel(job.grade.highlights))
-                    gradeSlider("饱和度", key: \.saturation, range: -100...100, step: 1,
-                                display: saturationLabel(job.grade.saturation))
-                    gradeSlider("自然饱和度", key: \.vibrance, range: -100...100, step: 1,
-                                display: saturationLabel(job.grade.vibrance))
-                        .help("低饱和度的颜色受影响更大")
+                    gradeSlider(ui("grade.shadows"), key: \.shadows, range: -2...2, step: 0.05,
+                                display: evLabel(job.grade.shadows, locale: ui.locale))
+                    gradeSlider(ui("grade.highlights"), key: \.highlights, range: -2...2, step: 0.05,
+                                display: evLabel(job.grade.highlights, locale: ui.locale))
+                    gradeSlider(ui("grade.saturation"), key: \.saturation, range: -100...100, step: 1,
+                                display: saturationLabel(job.grade.saturation, locale: ui.locale))
+                    gradeSlider(ui("grade.vibrance"), key: \.vibrance, range: -100...100, step: 1,
+                                display: saturationLabel(job.grade.vibrance, locale: ui.locale))
+                        .help(ui("grade.vibranceHelp"))
                 }
                 .padding(.top, 6)
             }
             .font(.callout)
-            HStack {
-                Button("重置") { model.setGrade(.neutral) }.disabled(job.grade == .neutral)
-                Button("应用调色到全部", action: model.applyGradeToAll).disabled(model.jobs.count < 2)
+            adaptiveButtons {
+                Button(ui("grade.reset")) { model.setGrade(.neutral) }.disabled(job.grade == .neutral)
+                Button(ui("grade.all"), action: model.applyGradeToAll).disabled(model.jobs.count < 2)
             }
-            DisclosureGroup("素材颜色") {
+            DisclosureGroup(ui("grade.source")) {
                 VStack(spacing: 7) {
-                    Picker("色域", selection: Binding(get: { model.selected?.gamut ?? .cine }, set: model.setGamut)) {
+                    Picker(ui("grade.gamut"), selection: Binding(get: { model.selected?.gamut ?? .cine }, set: model.setGamut)) {
                         ForEach(SourceGamut.allCases) { gamut in Text(gamut.rawValue).tag(gamut) }
                     }
-                    .help("LUT 前调色按 Sony S-Log3 和这里选择的 Sony 色域计算")
-                    Picker("范围", selection: Binding(get: { model.selected?.range ?? .automatic }, set: model.setRange)) {
-                        ForEach(InputRange.allCases) { range in Text(range.rawValue).tag(range) }
+                    .help(ui("grade.gamutHelp"))
+                    Picker(ui("grade.range"), selection: Binding(get: { model.selected?.range ?? .automatic }, set: model.setRange)) {
+                        ForEach(InputRange.allCases) { range in Text(ui(range.rawValue)).tag(range) }
                     }
-                    .help("自动使用视频的范围标记，未标记时按 Sony S-Log3 全范围处理")
+                    .help(ui("grade.rangeHelp"))
                 }
                 .padding(.top, 6)
             }
             .font(.callout)
             if case .completed(let video) = job.status {
-                HStack {
-                    Button("查看导出文件") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
-                    Button("重新排队", action: model.requeueSelected)
+                adaptiveButtons {
+                    Button(ui("grade.reveal")) { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
+                    Button(ui("grade.requeue"), action: model.requeueSelected)
                 }
             }
             if case .failed(let reason) = job.status { problem(reason) }
         } else if let job = model.selected, case .invalid(let reason) = job.status {
             problem(reason)
         } else {
-            Text("选择队列中的视频以调节样帧。")
+            Text(ui("grade.hint"))
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -487,32 +507,52 @@ private struct WorkspaceView: View {
             Stepper(value: $model.settings.crf, in: 0...51) {
                 LabeledContent("CRF") { Text(model.settings.crf, format: .number).monospacedDigit() }
             }
-            .help("较低的 CRF 通常保留更多细节，也会增加文件大小")
-            Picker("Preset", selection: $model.settings.preset) {
+            .help(ui("encode.crfHelp"))
+            Picker(ui("encode.preset"), selection: $model.settings.preset) {
                 ForEach(Preset.allCases) { preset in Text(preset.rawValue).tag(preset) }
             }
             Stepper(value: $model.settings.workers, in: 1...EncodingSettings.maxWorkers) {
-                LabeledContent("编码工作线程") {
+                LabeledContent(ui("encode.workers")) {
                     Text(model.settings.workers, format: .number).monospacedDigit()
                 }
             }
-            .help("限制 x265 工作线程池。FFmpeg 解码和滤镜分别使用最多两个线程。")
-            Toggle("心理视觉优化", isOn: $model.settings.psychoVisual)
-                .help("使用自适应量化，并在适用的 preset 启用 psy-rd 和 psy-rdoq")
-            Picker("高频降噪", selection: Binding(
+            .help(ui("encode.threadsHelp"))
+            processorInfo
+            Toggle(ui("encode.psy"), isOn: $model.settings.psychoVisual)
+                .help(ui("encode.psyHelp"))
+            Picker(ui("encode.denoise"), selection: Binding(
                 get: { model.settings.denoise }, set: model.setDenoise
             )) {
-                ForEach(Denoise.allCases) { denoise in Text(denoise.rawValue).tag(denoise) }
+                ForEach(Denoise.allCases) { denoise in Text(ui(denoise.rawValue)).tag(denoise) }
             }
-            .help("导出时对相邻帧做时域降噪。单张样帧显示空间降噪。")
-            Picker("AAC 音频", selection: $model.settings.audioBitrate) {
+            .help(ui("encode.denoiseHelp"))
+            Picker(ui("encode.audio"), selection: $model.settings.audioBitrate) {
                 ForEach([96, 128, 160, 192, 256, 320], id: \.self) { rate in
                     Text("\(rate) kbps").tag(rate)
                 }
             }
-            Text("MP4 · 8-bit HEVC Main · 源尺寸与帧率")
+            Text(ui("encode.summary"))
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private var processorInfo: some View {
+        let cpu = ProcessorProfile.current
+        return VStack(alignment: .leading, spacing: 3) {
+            Label(cpu.name, systemImage: "cpu")
+                .lineLimit(1).truncationMode(.middle).help(cpu.name)
+            HStack {
+                Text(ui("encode.recommended", String(cpu.recommendedWorkers)))
+                if model.settings.workers != cpu.recommendedWorkers {
+                    Button(ui("encode.use")) {
+                        model.settings.workers = cpu.recommendedWorkers
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 
     private var statusBar: some View {
@@ -527,11 +567,12 @@ private struct WorkspaceView: View {
                 .buttonStyle(.borderless)
                 .help(directory.path)
             } else {
-                Button("选择输出目录…", action: chooseOutput).buttonStyle(.link)
+                Button(ui("status.folder"), action: chooseOutput).buttonStyle(.link)
             }
             Spacer(minLength: 4)
             if let error = model.toolError {
-                Text(error).foregroundStyle(.orange).lineLimit(1).help(error)
+                let message = error.message(in: ui)
+                Text(message).foregroundStyle(.orange).lineLimit(1).help(message)
             } else if model.isEncoding {
                 if let job = model.jobs.first(where: { $0.id == model.activeID }),
                    let total = job.info?.duration, let progress = model.activeProgress {
@@ -543,14 +584,15 @@ private struct WorkspaceView: View {
                     ProgressView().controlSize(.small)
                 }
             } else if model.isImporting {
-                Text("读取视频信息…")
+                Text(ui("status.reading"))
             } else if let error = model.outputDirectoryError {
-                Text(error).foregroundStyle(.orange).lineLimit(1).help(error)
+                let message = error.message(in: ui)
+                Text(message).foregroundStyle(.orange).lineLimit(1).help(message)
             } else if !model.outputNameErrors.isEmpty {
-                Text("\(model.outputNameErrors.count) 条视频的输出文件名需要修改")
+                Text(ui("status.invalidNames", String(model.outputNameErrors.count)))
                     .foregroundStyle(.orange)
             } else if !model.jobs.isEmpty {
-                Text("已导出 \(model.finishedCount) · 待导出 \(model.pendingCount)")
+                Text(ui("status.summary", String(model.finishedCount), String(model.pendingCount)))
             }
         }
         .font(.caption)
@@ -558,6 +600,13 @@ private struct WorkspaceView: View {
         .padding(.horizontal, 16)
         .frame(height: 33)
         .background(.bar)
+    }
+
+    private func adaptiveButtons<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { content() }.fixedSize()
+            VStack(alignment: .leading) { content() }
+        }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -584,8 +633,9 @@ private struct WorkspaceView: View {
         }
     }
 
-    private func problem(_ reason: String) -> some View {
-        Text(reason)
+    private func problem(_ error: ToolError) -> some View {
+        let reason = error.message(in: ui)
+        return Text(reason)
             .font(.caption)
             .foregroundStyle(.orange)
             .lineLimit(6)
@@ -595,8 +645,8 @@ private struct WorkspaceView: View {
 
     private func chooseVideos() {
         let panel = NSOpenPanel()
-        panel.title = "添加 Log 视频"
-        panel.prompt = "添加"
+        panel.title = ui("preview.add")
+        panel.prompt = ui("panel.add")
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.movie] + ["mp4", "mxf", "mov", "mkv", "m4v"]
@@ -606,8 +656,8 @@ private struct WorkspaceView: View {
 
     private func chooseOutput() {
         let panel = NSOpenPanel()
-        panel.title = "选择输出目录"
-        panel.prompt = "选择"
+        panel.title = ui("action.chooseFolder")
+        panel.prompt = ui("panel.choose")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -617,21 +667,21 @@ private struct WorkspaceView: View {
 
     private func chooseLUT() {
         let panel = NSOpenPanel()
-        panel.title = "选择 \(model.look.rawValue) LUT"
-        panel.prompt = "选择"
+        panel.title = ui("panel.lut", model.look.rawValue)
+        panel.prompt = ui("panel.choose")
         panel.canChooseDirectories = false
         if let cube = UTType(filenameExtension: "cube") { panel.allowedContentTypes = [cube] }
         if panel.runModal() == .OK, let url = panel.url { model.setLUT(url) }
     }
 }
 
-private func evLabel(_ value: Double) -> String {
-    value.formatted(.number.sign(strategy: .always(includingZero: false))
+private func evLabel(_ value: Double, locale: Locale) -> String {
+    value.formatted(.number.locale(locale).sign(strategy: .always(includingZero: false))
         .precision(.fractionLength(2))) + " EV"
 }
 
-private func saturationLabel(_ value: Double) -> String {
-    (value / 100).formatted(.percent.sign(strategy: .always(includingZero: false))
+private func saturationLabel(_ value: Double, locale: Locale) -> String {
+    (value / 100).formatted(.percent.locale(locale).sign(strategy: .always(includingZero: false))
         .precision(.fractionLength(0)))
 }
 

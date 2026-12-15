@@ -1,13 +1,6 @@
 import Foundation
 import Darwin
 
-struct ToolError: LocalizedError {
-    let message: String
-
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
-
 final class ScratchDirectory: @unchecked Sendable {
     let url: URL
 
@@ -94,9 +87,8 @@ private final class Command: @unchecked Sendable {
             try errors.seek(toOffset: end > 8192 ? end - 8192 : 0)
             let details = String(decoding: try errors.readToEnd() ?? Data(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ToolError(details.isEmpty
-                ? "\(executable.lastPathComponent) 退出（状态 \(process.terminationStatus)）。"
-                : details)
+            if !details.isEmpty { throw ToolError(verbatim: details) }
+            throw ToolError("error.process", executable.lastPathComponent, String(process.terminationStatus))
         }
         return collected
     }
@@ -116,9 +108,9 @@ private final class Command: @unchecked Sendable {
 }
 
 enum InputRange: String, CaseIterable, Identifiable, Sendable {
-    case automatic = "自动"
-    case full = "全范围"
-    case limited = "视频范围"
+    case automatic = "range.auto"
+    case full = "range.full"
+    case limited = "range.limited"
 
     var id: Self { self }
 
@@ -159,10 +151,10 @@ enum Preset: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum Denoise: String, CaseIterable, Identifiable, Sendable {
-    case off = "关闭"
-    case light = "轻"
-    case medium = "中"
-    case strong = "强"
+    case off = "denoise.off"
+    case light = "denoise.light"
+    case medium = "denoise.medium"
+    case strong = "denoise.strong"
 
     var id: Self { self }
     var filter: String? {
@@ -176,10 +168,10 @@ enum Denoise: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct EncodingSettings: Sendable {
-    static let maxWorkers = min(16, max(1, ProcessInfo.processInfo.activeProcessorCount))
+    static let maxWorkers = ProcessorProfile.current.maxWorkers
     var crf = 30
     var preset: Preset = .slower
-    var workers = min(4, maxWorkers)
+    var workers = ProcessorProfile.current.recommendedWorkers
     var denoise: Denoise = .light
     var psychoVisual = true
     var audioBitrate = 192
@@ -231,14 +223,14 @@ struct MediaTools: Sendable {
                 return Self(ffmpeg: ffmpeg, ffprobe: ffprobe)
             }
         }
-        throw ToolError("找不到 FFmpeg 和 FFprobe。请将两个可执行文件置于 ~/ffmpeg 或 /usr/local/bin。")
+        throw ToolError("error.tools")
     }
 
     func checkEncoder() async throws {
         let help = try await Command.run(ffmpeg, ["-hide_banner", "-h", "encoder=libx265"])
         guard String(decoding: help, as: UTF8.self).split(whereSeparator: \.isWhitespace).contains("yuv420p")
         else {
-            throw ToolError("当前 FFmpeg 缺少支持 8-bit 的 libx265 编码器。")
+            throw ToolError("error.encoder")
         }
     }
 
@@ -263,12 +255,12 @@ struct MediaTools: Sendable {
             "-of", "json", input.path
         ])
         let info = try JSONDecoder().decode(Probe.self, from: result)
-        guard let video = info.streams.first else { throw ToolError("文件中没有可用的视频轨道。") }
+        guard let video = info.streams.first else { throw ToolError("error.noVideo") }
         guard video.width > 0, video.height > 0, video.width.isMultiple(of: 2), video.height.isMultiple(of: 2)
-        else { throw ToolError("4:2:0 HEVC 需要偶数宽高。") }
+        else { throw ToolError("error.even") }
         let duration = [video.duration, info.format?.duration].compactMap { $0.flatMap(Double.init) }
             .first { $0.isFinite && $0 > 0 } ?? 0
-        guard duration > 0 else { throw ToolError("无法读取视频的时长。") }
+        guard duration > 0 else { throw ToolError("error.duration") }
         let fps = [video.avg_frame_rate, video.r_frame_rate].compactMap { rate -> Double? in
             guard let rate else { return nil }
             let parts = rate.split(separator: "/").compactMap { Double($0) }
@@ -299,7 +291,7 @@ struct MediaTools: Sendable {
             "-f", "image2", "-update", "1", frame.path
         ])
         guard FileManager.default.fileExists(atPath: frame.path) else {
-            throw ToolError("该时间点没有可用画面，请选择更早的时间。")
+            throw ToolError("error.frame")
         }
     }
 
