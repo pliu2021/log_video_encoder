@@ -1,6 +1,12 @@
 # Log Video Encoder
 
-**[中文](#中文) · [English](#english) · [Français](#français)**
+**Batch-convert camera Log footage to Rec.709 HEVC on your Mac.** Preview representative frames, apply 3D LUTs, and fine-tune Sony S-Log3 footage before exporting compact review copies. Processing stays on your Mac.
+
+[**Download the latest release**](https://github.com/pliu2021/log_video_encoder/releases/latest) · [English guide](#english) · [中文](#中文) · [Français](#français)
+
+Requires macOS 15+ (Intel or Apple Silicon) and a separate FFmpeg / FFprobe installation. The v1.6 universal app is about 4.3 MB; the size excludes FFmpeg.
+
+**Full documentation: [中文](#中文) · [English](#english) · [Français](#français)**
 
 v1.6 · macOS 15+ · Intel + Apple Silicon · SwiftUI + AppKit · FFmpeg + x265 · [MIT](LICENSE)
 
